@@ -17,6 +17,8 @@ const net::Packet centreCapability{'F','M','C',2};
 const net::Packet fitnessCapability{'F','M','C',3};
 const net::Packet facingCapability{'F','M','C',4};
 const net::Packet crossCapability{'F','M','C',5};
+const net::Packet identityCapability{'F','M','I',1};
+const net::Packet identifiedRosterRequest{'F','M','R',3};
 const net::Packet rosterRequest{'F','M','R',1};
 const net::Packet physicalRosterRequest{'F','M','R',2};
 void putPoint(binary::Writer& w,Point p) { w.f32(p.x); w.f32(p.y); }
@@ -133,7 +135,7 @@ void Broadcast::join(const std::string& ip,std::uint16_t port) {
     viewer_=net::Connection::connect(ip,port);
     remote_.reset();
     remoteRoster_.reset();
-    expectsPhysicalRoster_=false;
+    expectedRoster_=RosterFormat::classic;
     // Older hosts close sockets that send application messages. Keep their frame stream usable.
     try {
         rosterChannel_=net::Connection::connect(ip,port);
@@ -161,10 +163,16 @@ void Broadcast::update(const MatchState& local, const PlayerRoster* roster) {
             }
             if(packet==fitnessCapability) {
                 viewer_->queue(fitnessCapability); rosterChannel_->queue(physicalRosterRequest);
-                expectsPhysicalRoster_=true;
+                expectedRoster_=RosterFormat::physical;
                 continue;
             }
-            const auto& expected=expectsPhysicalRoster_?physicalRosterRequest:rosterRequest;
+            if(packet==identityCapability) {
+                rosterChannel_->queue(identifiedRosterRequest);
+                expectedRoster_=RosterFormat::identified;
+                continue;
+            }
+            const auto& expected=expectedRoster_==RosterFormat::identified?identifiedRosterRequest:
+                                 expectedRoster_==RosterFormat::physical?physicalRosterRequest:rosterRequest;
             if(packet.size()<=expected.size() || !std::equal(expected.begin(),expected.end(),packet.begin())) continue;
             std::istringstream csv(std::string(packet.begin()+expected.size(),packet.end()));
             try { remoteRoster_=readRoster(csv); } catch (const std::invalid_argument&) {}
@@ -191,13 +199,14 @@ void Broadcast::update(const MatchState& local, const PlayerRoster* roster) {
                 peer.version=packet==crossCapability?FrameVersion::crosses:packet==facingCapability?FrameVersion::facing:packet==fitnessCapability?FrameVersion::fitness:FrameVersion::centre;
                 peer.link.queue(encodeFrame(local,peer.version)); continue;
             }
-            if((packet!=rosterRequest && packet!=physicalRosterRequest) || !roster) { peer.link.close(); break; }
+            if((packet!=rosterRequest && packet!=physicalRosterRequest && packet!=identifiedRosterRequest) || !roster) { peer.link.close(); break; }
             std::ostringstream csv;
-            writeRoster(csv,*roster,packet==physicalRosterRequest);
+            writeRoster(csv,*roster,packet==identifiedRosterRequest?RosterFormat::identified:
+                                   packet==physicalRosterRequest?RosterFormat::physical:RosterFormat::classic);
             const auto body=csv.str();
             auto reply=packet;
             reply.insert(reply.end(),body.begin(),body.end());
-            if(packet==rosterRequest && (!peer.link.queue(centreCapability) || !peer.link.queue(fitnessCapability) || !peer.link.queue(facingCapability) || !peer.link.queue(crossCapability))) {peer.link.close();break;}
+            if(packet==rosterRequest && (!peer.link.queue(centreCapability) || !peer.link.queue(fitnessCapability) || !peer.link.queue(facingCapability) || !peer.link.queue(crossCapability) || !peer.link.queue(identityCapability))) {peer.link.close();break;}
             if(!peer.link.queue(reply)) { peer.link.close(); break; }
         }
     }

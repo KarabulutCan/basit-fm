@@ -83,9 +83,9 @@ std::optional<BallResult> interceptPass(entt::registry& world,entt::entity ball,
     int closest=-1;
     float nearest=std::numeric_limits<float>::max();
     for(int i=first;i<first+teamSize;++i) {
-        if(pass.attempted[i] || tick<world.get<ecs::ChallengeRecovery>(roster[i]).readyAt) continue;
+        if(pass.attempted[world.get<ecs::Player>(roster[i]).rosterIndex()] || tick<world.get<ecs::ChallengeRecovery>(roster[i]).readyAt) continue;
         const auto& skill=world.get<PlayerProfile>(roster[i]);
-        const float reach=footwork::scaled(.75f+.6f*skill.unit(Attribute::marking));
+        const float reach=.375f+.30f*skill.unit(Attribute::marking);
         const auto body=world.get<ecs::Position>(roster[i]).metres;
         const auto facing=playerFacing(world,roster[i]);
         const float d=std::min(physics::segmentDistanceSquared(previous,current,footwork::local(body,facing,footwork::toeForward,-footwork::footSide)),
@@ -93,7 +93,7 @@ std::optional<BallResult> interceptPass(entt::registry& world,entt::entity ball,
         if(d<reach*reach && d<nearest) {nearest=d; closest=i;}
     }
     if(closest<0) return std::nullopt;
-    pass.attempted.set(closest);
+    pass.attempted.set(world.get<ecs::Player>(roster[closest]).rosterIndex());
     const auto defender=roster[closest];
     const auto& d=world.get<PlayerProfile>(defender);
     const auto& a=world.get<PlayerProfile>(sender);
@@ -106,10 +106,24 @@ std::optional<BallResult> interceptPass(entt::registry& world,entt::entity ball,
     return BallResult{EventKind::interception,defender,sender};
 }
 }
+Point passTarget(const entt::registry& world,entt::entity receiver,Point origin,float speed) {
+    Point meet=world.get<ecs::Position>(receiver).metres;
+    if(const auto* runner=world.try_get<ecs::Fitness>(receiver)) {
+        const float flight=std::min(1.5f,footwork::distance(origin,meet)/speed);
+        meet=footwork::local(meet,runner->heading,runner->speed*flight,0);
+    }
+    const auto incoming=footwork::towards(meet,origin,{1,0});
+    const auto target=footwork::local(meet,incoming,footwork::controlDistance,0);
+    return {std::clamp(target.x,0.f,pitchLength),std::clamp(target.y,0.f,pitchWidth)};
+}
 Point kickDirection(const entt::registry& world,entt::entity ball,entt::entity player,const ecs::KickIntent& kick) {
     const float dir=football::direction(world.get<ecs::Player>(player).side,world.ctx().get<ecs::MatchClock>().phase);
-    const Point target=kick.crossTarget.value_or(kick.receiver!=entt::null?world.get<ecs::Position>(kick.receiver).metres:Point{dir>0?pitchLength:0.f,kick.goalY});
-    return footwork::towards(world.get<ecs::Position>(ball).metres,target,{dir,0});
+    const auto origin=world.get<ecs::Position>(ball).metres;
+    Point target{dir>0?pitchLength:0.f,kick.goalY};
+    if(kick.crossTarget) target=*kick.crossTarget;
+    else if(kick.receiver!=entt::null)
+        target=passTarget(world,kick.receiver,origin,football::passSpeed(world.get<PlayerProfile>(player),false));
+    return footwork::towards(origin,target,{dir,0});
 }
 void returnToFormation(entt::registry& world,entt::entity ball) {
     auto* held=ball!=entt::null?world.try_get<ecs::HeldBy>(ball):nullptr;
@@ -125,9 +139,9 @@ void returnToFormation(entt::registry& world,entt::entity ball) {
             if(collect) {
                 const Point toward=footwork::towards(position.metres,ballAt,playerFacing(world,entity));
                 target=footwork::local(ballAt,toward,-footwork::controlDistance,0);
-            } else if(pass && pass->to==entity && pass->crossTarget) {
-                const Point meet=*pass->crossTarget;
-                const Point across=footwork::towards(world.get<ecs::Position>(pass->from).metres,meet,{1,0});
+            } else if(pass && pass->to==entity) {
+                const Point meet=pass->target;
+                const Point across=footwork::towards(ballAt,meet,playerFacing(world,entity));
                 target=footwork::local(meet,across,footwork::controlDistance,0);
             }
             auto* fitness=world.try_get<ecs::Fitness>(entity);
@@ -140,7 +154,7 @@ void returnToFormation(entt::registry& world,entt::entity ball) {
             const auto& skill=world.get<PlayerProfile>(entity);
             if(shot && shot->deflectedBy==entt::null) {
                 const auto& player=world.get<ecs::Player>(entity);
-                if(player.slot==0 && player.side!=world.get<ecs::Player>(shot->from).side) {
+                if(player.role==Role::goalkeeper && player.side!=world.get<ecs::Player>(shot->from).side) {
                     // The save system owns this movement until the shot has passed or been played.
                     fitness->speed=0;
                     return;
@@ -153,7 +167,7 @@ void returnToFormation(entt::registry& world,entt::entity ball) {
                     if(kick) desired=kickDirection(world,ball,entity,*kick);
                     const Point radial=footwork::towards(position.metres,ballAt,face->forward);
                     const float gap=footwork::distance(position.metres,ballAt);
-                    if(gap>footwork::controlDistance+footwork::scaled(.40f)) {
+                    if(gap>footwork::controlDistance+0.2f) {
                         target=footwork::local(ballAt,radial,-footwork::controlDistance,0);
                         desired=radial;
                     } else if(kick || radial.x*desired.x+radial.y*desired.y<.90f ||
@@ -235,7 +249,7 @@ void dribble(entt::registry& world,entt::entity ball,ecs::HeldBy& held,Point& at
             const float skill=world.get<PlayerProfile>(owner).unit(Attribute::dribbling);
             const float lateral=(at.y-body.y)*forward.x-(at.x-body.x)*forward.y;
             const float interval=.14f+.08f*(1.f-skill);
-            const float nextSide=lateral>0?-footwork::scaled(.38f):footwork::scaled(.38f);
+            const float nextSide=lateral>0?-0.19f:0.19f;
             // The body has already advanced on this tick, while the ball has not.
             const Point previousBody=footwork::local(body,motion->heading,-speed/ticksPerSecond,0);
             const Point touch=footwork::local(previousBody,forward,footwork::controlDistance,nextSide);
@@ -288,23 +302,20 @@ std::optional<BallResult> moveBall(entt::registry& world, entt::entity ball,
             return BallResult{kind,collector,sender};
         }
         const Point body=world.get<ecs::Position>(receiver).metres;
-        const Point incoming=footwork::towards(body,position.metres,{1,0});
-        Point target=pass->crossTarget.value_or(footwork::local(body,incoming,footwork::controlDistance,0));
-        target.x=std::clamp(target.x,0.f,pitchLength);target.y=std::clamp(target.y,0.f,pitchWidth);
         const Point previous=position.metres;
-        const auto& kicker=world.get<PlayerProfile>(sender);
-        const float pace=football::passSpeed(kicker,pass->crossTarget.has_value());
-        const bool reached = physics::moveTowards(position.metres, target, pace / ticksPerSecond);
+        const bool reached=physics::moveTowards(position.metres,pass->target,pass->speed/ticksPerSecond);
         if (contested) {
             if(auto interception=interceptPass(world,ball,roster,*pass,previous,position.metres,tick)) return interception;
         }
         const auto* face=world.try_get<ecs::Facing>(receiver);
-        if ((reached || pass->crossTarget) && (!face?reached:footwork::bootDistance(body,face->forward,position.metres)<=footwork::footReach)) {
+        const bool atBoot=face?footwork::bootDistance(body,face->forward,position.metres)<=footwork::footReach:
+                               reached && footwork::distance(body,position.metres)<=footwork::controlDistance+.001f;
+        if(atBoot) {
             if(pass->offsideAtKick[world.get<ecs::Player>(receiver).rosterIndex()]) return BallResult{EventKind::offside,receiver,sender};
             givePossession(world, ball, receiver,tick);
             return BallResult{EventKind::passReceived,receiver,sender};
         }
-        pass->settled=reached && contested;
+        pass->settled=reached;
     } else if (auto* shot = world.try_get<ecs::ShotInFlight>(ball)) {
         const auto shooter = shot->from;
         const auto keeper = roster[world.get<ecs::Player>(shooter).side == ecs::Side::home ? teamSize : 0];

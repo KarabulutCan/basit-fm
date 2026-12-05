@@ -1,5 +1,5 @@
 #pragma once
-#include "match_state.hpp"
+#include "player_profile.hpp"
 #include <render/renderer2d.hpp>
 #include <assets.hpp>
 #include <vector>
@@ -11,7 +11,9 @@ public:
     PitchRenderer(const PitchRenderer&) = delete;
     PitchRenderer& operator=(const PitchRenderer&) = delete;
     void draw(const MatchState& state, int width, int height);
-    void draw(const MatchState& state,Viewport region,int framebufferHeight);
+    void draw(const MatchState& state,Viewport region,int framebufferHeight,const PlayerRoster* roster=nullptr);
+    static constexpr float markerSize(float length) { return .5f*length; }
+    static constexpr float shirtRadius() { return markerSize(1.54f); }
     static Point playerPixel(Point world,Viewport region);
     static int pickPlayer(const MatchState& state, Point pixels, int width, int height);
 

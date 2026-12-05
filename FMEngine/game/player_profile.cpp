@@ -31,25 +31,26 @@ constexpr std::array<RoleTemplate, 6> roles{{
     {"centralMidfielder", L"Merkez orta saha", {85,82,82,67,52,68,55,66,65,7, 78,72,73,84,62, 69,72,87,75,72}},
     {"striker", L"Santrfor", {61,46,80,72,86,74,46,31,27,6, 82,79,58,65,77, 80,84,70,78,77}}
 }};
-std::string header(unsigned count) {
-    std::string result = "slot,role";
+std::string header(unsigned count,bool identified=false) {
+    std::string result = identified?"slot,role,playerId":"slot,role";
     for (unsigned i=0;i<count;++i) { result += ','; result += attributeNames[i].key; }
     return result;
 }
-std::array<std::string_view, 2 + attributeCount> fields(const std::string& line,unsigned count) {
-    std::array<std::string_view, 2 + attributeCount> result{};
+std::array<std::string_view, 3 + attributeCount> fields(const std::string& line,unsigned columns) {
+    std::array<std::string_view, 3 + attributeCount> result{};
     std::string_view rest(line);
-    for (unsigned i = 0; i < count+2; ++i) {
+    for (unsigned i = 0; i < columns; ++i) {
         const auto comma = rest.find(',');
-        if ((comma == rest.npos) != (i + 1 == count+2))
+        if ((comma == rest.npos) != (i + 1 == columns))
             throw std::invalid_argument("Roster row does not match its header");
         result[i] = rest.substr(0, comma);
         if (comma != rest.npos) rest.remove_prefix(comma + 1);
     }
     return result;
 }
-int parseInt(std::string_view text) {
-    int value{};
+template<class T=int>
+T parseInt(std::string_view text) {
+    T value{};
     const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
     if (error != std::errc{} || end != text.data() + text.size())
         throw std::invalid_argument("Roster value must be an integer");
@@ -88,7 +89,8 @@ PlayerRoster generateRoster(std::uint32_t seed) {
         auto values = roles.at(static_cast<unsigned>(startingRole(i % teamSize))).centre;
         for(unsigned j=0;j<attributeCount;++j)
             values[j]=std::clamp(values[j]+variation(j<physicalStart?random:physical),0,100);
-        roster[i] = PlayerProfile(values);
+        const PlayerId id=1u+static_cast<PlayerId>((std::uint64_t(seed)*2654435761u+i) % 0xffffffffu);
+        roster[i]={id,startingRole(i%teamSize),PlayerProfile(values)};
     }
     return roster;
 }
@@ -97,15 +99,32 @@ float PlayerProfile::initialEnergy() const {
     for(unsigned i=physicalStart;i<attributeCount;++i) sum+=scores_[i];
     return static_cast<float>(sum)/physicalCount;
 }
-void writeRoster(std::ostream& out, const PlayerRoster& roster,bool includePhysical) {
-    const unsigned count=includePhysical?attributeCount:physicalStart;
-    out << header(count) << '\n';
-    for (int i = 0; i < 2 * teamSize; ++i) {
-        out << i << ',' << roleKey(startingRole(i % teamSize));
-        for (unsigned j = 0; j < count; ++j) out << ',' << roster[i][static_cast<Attribute>(j)];
-        out << '\n';
+void validateRoster(const PlayerRoster& roster) {
+    std::array<int,2> keepers{};
+    for(std::size_t i=0;i<roster.size();++i) {
+        const auto& player=roster[i];
+        if(!player.id || static_cast<unsigned>(player.role)>=roles.size())
+            throw std::invalid_argument("Invalid player identity or role");
+        for(std::size_t j=0;j<i;++j) if(roster[j].id==player.id)
+            throw std::invalid_argument("Duplicate player identity");
+        if(player.role==Role::goalkeeper) ++keepers[i/teamSize];
     }
-    if (!out) throw std::runtime_error("Roster write failed");
+    if(keepers[0]!=1 || keepers[1]!=1) throw std::invalid_argument("Each eleven needs one goalkeeper");
+}
+void writeRoster(std::ostream& out,const PlayerRoster& roster,RosterFormat format) {
+    validateRoster(roster);
+    const bool identified=format==RosterFormat::identified;
+    const unsigned count=format==RosterFormat::classic?physicalStart:attributeCount;
+    out<<header(count,identified)<<'\n';
+    for(int i=0;i<2*teamSize;++i) {
+        const auto& player=roster[i];
+        // Old spectators require the original formation roles for each shirt.
+        out<<i<<','<<roleKey(identified?player.role:startingRole(i%teamSize));
+        if(identified) out<<','<<player.id;
+        for(unsigned j=0;j<count;++j) out<<','<<player.ratings[static_cast<Attribute>(j)];
+        out<<'\n';
+    }
+    if(!out) throw std::runtime_error("Roster write failed");
 }
 PlayerRoster readRoster(std::istream& in) {
     PlayerRoster roster;
@@ -113,26 +132,39 @@ PlayerRoster readRoster(std::istream& in) {
     std::string line;
     if (!readLine(in,line)) throw std::invalid_argument("Missing roster header");
     const unsigned count=line==header(physicalStart)?physicalStart:attributeCount;
-    if(line!=header(count)) throw std::invalid_argument("Unknown roster header");
+    const bool identified=line==header(attributeCount,true);
+    if(!identified && line!=header(count)) throw std::invalid_argument("Unknown roster header");
     while (readLine(in, line)) {
-        const auto row = fields(line,count);
+        const auto row = fields(line,count+(identified?3:2));
         const auto slot = parseInt(row[0]);
         if (slot < 0 || slot >= 2 * teamSize || seen[slot]) throw std::invalid_argument("Invalid or duplicate roster slot");
-        if (row[1] != roleKey(startingRole(slot % teamSize))) throw std::invalid_argument("Roster role does not match formation slot");
-        auto values=roles.at(static_cast<unsigned>(startingRole(slot%teamSize))).centre;
-        for (unsigned j=0;j<count;++j) values[j]=parseInt(row[j+2]);
+        const auto roleIt=std::ranges::find(roles,row[1],&RoleTemplate::key);
+        if(roleIt==roles.end()) throw std::invalid_argument("Unknown player role");
+        const auto role=static_cast<Role>(roleIt-roles.begin());
+        auto values=roleIt->centre;
+        for(unsigned j=0;j<count;++j) values[j]=parseInt(row[j+(identified?3:2)]);
+        // Historic files have no identity. Derive it once from the original profile.
+        PlayerId legacy=2166136261u^static_cast<unsigned>(slot);
+        for(unsigned j=0;j<physicalStart;++j) legacy=(legacy^static_cast<unsigned>(values[j]))*16777619u;
+        const PlayerId id=identified?parseInt<PlayerId>(row[2]):std::max(1u,legacy);
         if(count==physicalStart) {
-            std::uint32_t seed=2166136261u^static_cast<unsigned>(slot);
-            for(unsigned j=0;j<count;++j) seed=(seed^static_cast<unsigned>(values[j]))*16777619u;
-            std::mt19937 personal(seed);
+            std::mt19937 personal(legacy);
             for(unsigned j=count;j<attributeCount;++j)
                 values[j]=std::clamp(values[j]+static_cast<int>(personal()%21)-10,0,100);
         }
-        roster[slot] = PlayerProfile(values);
+        roster[slot]={id,role,PlayerProfile(values)};
         seen[slot] = true;
     }
     if (in.bad() || !std::ranges::all_of(seen, [](bool present) { return present; }))
         throw std::invalid_argument("Roster must contain both complete elevens");
+    if(!identified) {
+        // Resolve historic hash collisions in lineup order, even if the CSV rows were shuffled.
+        for(auto it=roster.begin();it!=roster.end();++it) {
+            while(std::find_if(roster.begin(),it,[&](const auto& other){return other.id==it->id;})!=it)
+                if(++it->id==0) ++it->id;
+        }
+    }
+    validateRoster(roster);
     return roster;
 }
 }

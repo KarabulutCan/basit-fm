@@ -56,7 +56,7 @@ void legacyViewer(const fm::Match& match) {
     const fm::net::Packet request{'F','M','R',1},centre{'F','M','C',2};
     aux.queue(request);
     const auto roster=match.profiles();
-    std::ostringstream csv; fm::writeRoster(csv,roster,false);
+    std::ostringstream csv; fm::writeRoster(csv,roster,fm::RosterFormat::classic);
     bool receivedRoster=false,receivedFrame=false;
     const auto until=std::chrono::steady_clock::now()+std::chrono::seconds(3);
     while(std::chrono::steady_clock::now()<until && !(receivedRoster && receivedFrame)) {
@@ -88,7 +88,11 @@ int main() {
             check(older.centre.recent[0].kind==fm::EventKind::passStarted,"Cross broke legacy spectator");
         }
         m.setPaused(true);
-        watch(m,true); watch(m,false); legacyViewer(m);
+        auto lineup=m.profiles();
+        std::swap(lineup[0],lineup[9]);
+        lineup[4].role=fm::Role::wideMidfielder;
+        const fm::Match alternate(fm::MatchMode::autonomous,37,lineup);
+        watch(alternate,true); watch(m,false); legacyViewer(alternate);
         m.setPaused(false);
         roundTrip(m.state()); m.passTo(6); roundTrip(m.state()); m.advance(180);
         m.shootAt(37); m.advance(5); roundTrip(m.state());

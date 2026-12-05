@@ -9,7 +9,7 @@
 namespace fm {
 namespace {
 using Mesh = std::vector<Vertex>;
-using footwork::scaled;
+constexpr auto markerSize=PitchRenderer::markerSize;
 constexpr float worldWidth = pitchLength + 10, worldHeight = pitchWidth + 10;
 constexpr Camera2D pitchCamera{{pitchLength/2,pitchWidth/2},worldWidth,worldHeight};
 constexpr float pi = std::numbers::pi_v<float>;
@@ -47,13 +47,13 @@ void disc(Mesh& m, Point p, float radius, Ink ink) {
     }
 }
 void boot(Mesh& mesh,Point body,Point facing,float side,Ink kit) {
-    const Point heel=footwork::local(body,facing,scaled(.97f),side);
-    const Point toe=footwork::local(body,facing,footwork::toeForward,side);
+    const Point heel=footwork::local(body,facing,markerSize(.97f),side);
+    const Point toe=footwork::local(body,facing,markerSize(1.73f),side);
     constexpr Ink leather{.14f,.18f,.22f},lace{.88f,.92f,.91f};
-    line(mesh,heel,toe,2*footwork::toeRadius,outline); disc(mesh,toe,footwork::toeRadius,outline);
-    line(mesh,heel,toe,scaled(.56f),leather); disc(mesh,toe,scaled(.28f),leather);
-    line(mesh,footwork::local(body,facing,scaled(1.58f),side-scaled(.22f)),footwork::local(body,facing,scaled(1.58f),side+scaled(.22f)),scaled(.16f),lace);
-    disc(mesh,footwork::local(body,facing,scaled(1.85f),side),scaled(.13f),kit);
+    line(mesh,heel,toe,2*markerSize(.39f),outline); disc(mesh,toe,markerSize(.39f),outline);
+    line(mesh,heel,toe,markerSize(.56f),leather); disc(mesh,toe,markerSize(.28f),leather);
+    line(mesh,footwork::local(body,facing,markerSize(1.58f),side-markerSize(.22f)),footwork::local(body,facing,markerSize(1.58f),side+markerSize(.22f)),markerSize(.16f),lace);
+    disc(mesh,footwork::local(body,facing,markerSize(1.85f),side),markerSize(.13f),kit);
 }
 void arc(Mesh& m, Point p, float r, float start, float end,float thickness=.24f) {
     Point prev = radial(p,r,start);
@@ -103,7 +103,7 @@ Point PitchRenderer::playerPixel(Point world,Viewport region) {
     const auto local=pitchCamera.toScreen(world,region.width,region.height);
     return {region.x+local.x,region.y+local.y};
 }
-void PitchRenderer::draw(const MatchState& state,Viewport region,int framebufferHeight) {
+void PitchRenderer::draw(const MatchState& state,Viewport region,int framebufferHeight,const PlayerRoster* roster) {
     if (region.width <= 0 || region.height <= 0) return;
     vertices_.assign(pitch_->begin(),pitch_->end());
     const unsigned steps=lastTick_ && state.ticks>=*lastTick_?state.ticks-*lastTick_:0;
@@ -114,32 +114,33 @@ void PitchRenderer::draw(const MatchState& state,Viewport region,int framebuffer
         if(reset || moved>4.f) {stride_[i]=0;stepLength_[i]=0;}
         else if(steps>0) {
             stride_[i]=std::fmod(stride_[i]+moved*3.1f,2*pi);
-            const float amplitude=scaled(std::min(.39f,moved*ticksPerSecond/steps*.13f));
+            const float amplitude=markerSize(std::min(.39f,moved*ticksPerSecond/steps*.13f));
             stepLength_[i]=std::lerp(stepLength_[i],amplitude,std::min(1.f,.22f*steps));
         }
         lastPosition_[i]=p;
-        const Ink kit = i == 0 ? homeKeeper : i == teamSize ? awayKeeper : i < teamSize ? home : away;
-        disc(vertices_,{p.x+scaled(.18f),p.y+scaled(.32f)},scaled(1.64f),{.08f,.235f,.16f});
+        const bool keeper=roster?(*roster)[i].role==Role::goalkeeper:i%teamSize==0;
+        const Ink kit=i<teamSize?(keeper?homeKeeper:home):(keeper?awayKeeper:away);
+        disc(vertices_,{p.x+markerSize(.18f),p.y+markerSize(.32f)},markerSize(1.64f),{.08f,.235f,.16f});
         const float attack=(i<teamSize)!=(state.phase==Phase::secondHalf || state.phase==Phase::fullTime)?1.f:-1.f;
         const Point facing=state.facing?(*state.facing)[i]:Point{attack,0};
         const auto* held=std::get_if<Possession>(&state.control);
         const bool carrying=held && held->owner==i;
         if(carrying) {
             const float yaw=std::atan2(facing.y,facing.x);
-            arc(vertices_,p,scaled(2.05f),yaw+pi/3,yaw+5*pi/3,scaled(.24f));
+            arc(vertices_,p,markerSize(2.05f),yaw+pi/3,yaw+5*pi/3,markerSize(.24f));
         }
         const float stride=stepLength_[i]*std::sin(stride_[i]);
         const float ballSide=(state.ball.y-p.y)*facing.x-(state.ball.x-p.x)*facing.y;
-        for(float side:{-footwork::footSide,footwork::footSide}) {
+        for(float side:{-markerSize(.65f),markerSize(.65f)}) {
             const float swing=carrying && side*ballSide>=0?0:side<0?-stride:stride;
             boot(vertices_,footwork::local(p,facing,swing,0),facing,side,kit);
         }
-        disc(vertices_,p,footwork::bodyRadius,outline);
-        disc(vertices_,p,scaled(1.32f),kit);
+        disc(vertices_,p,markerSize(1.54f),outline);
+        disc(vertices_,p,markerSize(1.32f),kit);
     }
     lastTick_=state.ticks;lastPhase_=state.phase;lastScore_=state.score.goals;
-    disc(vertices_,state.ball,footwork::ballRadius,outline);
-    disc(vertices_,state.ball,scaled(.42f),{1,1,1});
+    disc(vertices_,state.ball,markerSize(.59f),outline);
+    disc(vertices_,state.ball,markerSize(.42f),{1,1,1});
 
     renderer_.draw(vertices_,pitchCamera,
                    {.066f,.094f,.108f},region,framebufferHeight);

@@ -21,10 +21,10 @@ constexpr ImU32 lime=IM_COL32(206,240,119,255), blue=IM_COL32(109,186,255,255), 
 constexpr std::array names{"Başkent FK","Kartal SK"};
 constexpr std::array abbreviations{"BFK","KSK"};
 constexpr std::array colours{blue,coral};
-const std::array<std::string,teamSize> roles=[] {
-    std::array<std::string,teamSize> labels;
-    for(int slot=0;slot<teamSize;++slot) {
-        const auto label=roleLabel(startingRole(slot));
+const std::array<std::string,static_cast<unsigned>(Role::striker)+1> roles=[] {
+    std::array<std::string,static_cast<unsigned>(Role::striker)+1> labels;
+    for(int slot=0;slot<labels.size();++slot) {
+        const auto label=roleLabel(static_cast<Role>(slot));
         const int length=static_cast<int>(label.size());
         const int bytes=WideCharToMultiByte(CP_UTF8,0,label.data(),length,nullptr,0,nullptr,nullptr);
         labels[slot].resize(bytes);
@@ -121,7 +121,10 @@ MatchScreen::~MatchScreen() {
 void MatchScreen::message(HWND window,UINT msg,WPARAM w,LPARAM l) {
     if(ImGui::GetCurrentContext()) ImGui_ImplWin32_WndProcHandler(window,msg,w,l);
 }
-ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool silent,bool viewer,bool connected,bool hasFrame) {
+ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool silent,bool viewer,bool connected,bool hasFrame,const PlayerRoster* roster) {
+    const auto roleText=[roster](int slot) -> const std::string& {
+        return roles.at(static_cast<unsigned>(roster?(*roster)[slot].role:startingRole(slot%teamSize)));
+    };
     ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplWin32_NewFrame(); ImGui::NewFrame();
     const auto pixels=ImGui::GetIO().DisplaySize;
     const float scale=std::clamp(std::min(pixels.x/1040.f,pixels.y/690.f),.60f,1.65f);
@@ -148,7 +151,8 @@ ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool 
     if(c.button(viewer?W-margin-65:controlsX,12,65,33,"##mute",silent?"Sessiz":"Ses açık")) result.command=ScreenCommand::mute;
     if(viewer) c.text(W-margin-80,19,"İzleyici",17,muted,body_,1);
     else {
-        if(c.button(controlsX+71,12,48,33,"##speed",speed==1?"1×":"8×",false,!finished)) result.command=ScreenCommand::speed;
+        const auto speedLabel=std::to_string(speed)+"×";
+        if(c.button(controlsX+71,12,48,33,"##speed",speedLabel.c_str(),false,!finished)) result.command=ScreenCommand::speed;
         if(c.button(controlsX+125,12,85,33,"##skip","Devre sonu",false,!finished && !interval && !paused)) result.command=ScreenCommand::skip;
         if(c.button(controlsX+216,12,103,33,"##pause",interval?"İkinci yarı":paused?"Devam et":"Duraklat",true,!finished)) result.command=ScreenCommand::pause;
     }
@@ -187,7 +191,7 @@ ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool 
     c.stroke(margin,top,leftW,pitchBottom-top,line);
     const float numSize=std::clamp(leftW/88.f,8.f,11.f);
     for(int i=0;i<2*teamSize;++i) {
-        const auto topOfShirt=PitchRenderer::playerPixel({m.players[i].x,m.players[i].y-footwork::bodyRadius},result.pitch);
+        const auto topOfShirt=PitchRenderer::playerPixel({m.players[i].x,m.players[i].y-PitchRenderer::shirtRadius()},result.pitch);
         c.text(topOfShirt.x/scale,topOfShirt.y/scale-numSize-1.f,std::to_string(i%teamSize+1),numSize,light,strong_,.5f);
     }
     const auto mouse=ImGui::GetMousePos();
@@ -195,7 +199,7 @@ ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool 
         mouse.x<result.pitch.x+result.pitch.width && mouse.y<result.pitch.y+result.pitch.height) {
         const int slot=PitchRenderer::pickPlayer(m,{mouse.x-result.pitch.x,mouse.y-result.pitch.y},result.pitch.width,result.pitch.height);
         if(slot>=0) {
-            ImGui::SetTooltip("%s  #%d  ·  %s",names[slot/teamSize],slot%teamSize+1,roles.at(slot%teamSize).c_str());
+            ImGui::SetTooltip("%s  #%d  ·  %s",names[slot/teamSize],slot%teamSize+1,roleText(slot).c_str());
             if(ImGui::IsMouseClicked(ImGuiMouseButton_Left)) result.player=slot;
         }
     }
@@ -275,7 +279,7 @@ ScreenFrame MatchScreen::compose(const MatchState& m,bool paused,int speed,bool 
             if(ImGui::InvisibleButton("player",c.pt(usable,row))) result.player=i+squadSide_*teamSize;
             if(ImGui::IsItemHovered()) c.rect(x,y,usable,row,panel2,3);
             ImGui::PopID(); c.text(x+7,y+2,std::to_string(i+1),15,colours[squadSide_],strong_);
-            c.text(x+36,y+2,roles.at(i),15,light,body_);
+            c.text(x+36,y+2,roleText(i+squadSide_*teamSize),15,light,body_);
             if(m.energy) {
                 const float energy=(*m.energy)[i+squadSide_*teamSize];
                 c.rect(x+usable-70,y+8,26,3,line);

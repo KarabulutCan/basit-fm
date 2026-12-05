@@ -18,7 +18,7 @@ ZIP’i bir klasöre çıkarıp içindeki **Basit FM.exe** dosyasını çalışt
 | --- | --- |
 | Boşluk | Duraklat, devam et veya ikinci yarıyı başlat |
 | H | 1× ve 8× hızları arasında geçiş yap |
-| F | Devreyi sonuna kadar simüle et |
+| F | Devreyi 64× hızla sonuna kadar oynat |
 | M | Maç sesini aç veya kapat |
 | F3 | Tanılama bilgilerini göster |
 | Esc | Oyundan çık |

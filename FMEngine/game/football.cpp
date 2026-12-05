@@ -37,7 +37,8 @@ float distance2(Point a, Point b) {
     const float x=a.x-b.x, y=a.y-b.y;
     return x*x+y*y;
 }
-bool widePlayer(int slot) { return slot==1 || slot==4 || slot==5 || slot==8; }
+bool widePlayer(Role role) { return role==Role::fullback || role==Role::wideMidfielder; }
+bool attackingRole(Role role) { return role==Role::centralMidfielder || role==Role::wideMidfielder || role==Role::striker; }
 bool wingAttack(Point ball,float goalX) {
     return std::abs(ball.x-goalX)<42.f && std::abs(ball.y-pitchWidth/2)>16.f;
 }
@@ -54,10 +55,10 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
     const auto& clock = world.ctx().get<ecs::MatchClock>();
     const auto phase = clock.phase;
     const float attackDir=direction(attackingSide,phase);
-    const Point threat=pass?world.get<ecs::Position>(pass->to).metres:at;
+    const Point threat=pass?pass->target:at;
     const Point defendedGoal{attackDir>0?pitchLength:0.f,pitchWidth/2};
     const float threatRange=std::sqrt(distance2(threat,defendedGoal));
-    const float fraction=std::min(.45f,footwork::scaled(5.f)/std::max(threatRange,.01f));
+    const float fraction=std::min(.45f,2.5f/std::max(threatRange,.01f));
     const Point screen{threat.x+(defendedGoal.x-threat.x)*fraction,threat.y+(defendedGoal.y-threat.y)*fraction};
     const int defence=attackingSide==ecs::Side::home?teamSize:0;
     const auto firstCentreBack=roster[defence+2],secondCentreBack=roster[defence+3];
@@ -74,7 +75,7 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
     float nearest = std::numeric_limits<float>::max();
     for (auto e : roster) {
         const auto& player = world.get<ecs::Player>(e);
-        if (player.side == attackingSide || player.slot == 0 || world.get<ecs::ChallengeRecovery>(e).readyAt>clock.ticks) continue;
+        if (player.side == attackingSide || player.role == Role::goalkeeper || world.get<ecs::ChallengeRecovery>(e).readyAt>clock.ticks) continue;
         const auto plan=world.get<PlayerBrain>(e).plan(clock.ticks,clock.restart);
         const float d = distance2(at,world.get<ecs::Position>(e).metres) * (plan.defending==Defending::press ? .68f : 1.f);
         if (d < nearest) { nearest=d; chaser=e; }
@@ -90,9 +91,9 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
         const bool attacking = player.side == attackingSide;
         const float dir = direction(player.side,phase);
         const float depth = dir > 0 ? at.x : pitchLength-at.x;
-        Point target = shape[player.slot];
+        Point target = shape[player.anchor];
         if (dir < 0) target.y = pitchWidth-target.y;
-        if (player.slot == 0) {
+        if (player.role == Role::goalkeeper) {
             const float step=attacking ? (plan.support==Support::offer ? 1.8f : 0.f) :
                 (plan.defending==Defending::press ? 2.4f : 0.f);
             target.x = std::clamp(2.f+step+depth*.04f,2.f,8.f);
@@ -113,21 +114,21 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
                 }
             }
             target.x = std::clamp(target.x + support + (depth-45.f)*.48f + 5.f*mentalityBias(world,player.side), 4.f, 98.f);
-            if(attacking && e!=attacker && player.slot>=5 && plan.support==Support::run && depth>50.f)
+            if(attacking && e!=attacker && attackingRole(player.role) && plan.support==Support::run && depth>50.f)
                 target.x=std::clamp(std::max(target.x,secondLast+1.4f),4.f,98.f);
             target.y = std::clamp(target.y+(at.y-34.f)*(attacking?.12f:.24f),3.f,65.f);
             if(attacking && plan.support==Support::wide) target.y=target.y<34.f ? 7.f : 61.f;
             if(attacking && plan.support==Support::offer) target.y+=(at.y-target.y)*.15f;
         }
         if (dir < 0) target.x = pitchLength-target.x;
-        if(!attacking && plan.defending==Defending::mark && player.slot!=0 && e!=chaser) {
+        if(!attacking && plan.defending==Defending::mark && player.role!=Role::goalkeeper && e!=chaser) {
             const int rivals=player.side==ecs::Side::home ? teamSize : 0;
             Point marked=world.get<ecs::Position>(roster[rivals+1]).metres;
             for(int i=rivals+2;i<rivals+teamSize;++i) {
                 const Point candidate=world.get<ecs::Position>(roster[i]).metres;
                 if(distance2(candidate,target)<distance2(marked,target)) marked=candidate;
             }
-            target.x+=.45f*(marked.x-dir*footwork::scaled(2.f)-target.x);
+            target.x+=.45f*(marked.x-dir*1.f-target.x);
             target.y+=.45f*(marked.y-target.y);
         }
         const float pressRange=plan.defending==Defending::press?16.f:9.f;
@@ -148,7 +149,7 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
                 const Point p=world.get<ecs::Position>(e).metres;
                 const float d=std::hypot(p.x-at.x,p.y-at.y);
                 const Point offset=d>.001f ? Point{(p.x-at.x)/d,(p.y-at.y)/d} : Point{-dir,0};
-                const float spacing=clock.ticks<approach.committedUntil?contactSpacing:footwork::scaled(4.2f);
+                const float spacing=clock.ticks<approach.committedUntil?contactSpacing:2.1f;
                 target={at.x+offset.x*spacing,at.y+offset.y*spacing};
             }
         }
@@ -168,9 +169,9 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
                 target={defendedGoal.x-attackDir*coverDepth,defendedGoal.y+farSide*3.f};
             }
         }
-        if(attacking && e!=attacker && player.slot>=9 && wingAttack(threat,defendedGoal.x)) {
+        if(attacking && e!=attacker && player.role==Role::striker && wingAttack(threat,defendedGoal.x)) {
             const float wing=threat.y<34.f?-1.f:1.f;
-            const bool nearPost=(player.slot==9)==(wing<0);
+            const bool nearPost=(player.anchor==9)==(wing<0);
             const float desiredDepth=pitchLength-(nearPost?7.5f:11.5f);
             const float onside=std::max(secondLast,attackDir>0?at.x:pitchLength-at.x)-1.f;
             const float runDepth=std::min(desiredDepth,onside);
@@ -187,25 +188,25 @@ void positionTeams(entt::registry& world, entt::entity ball, const Lineup& roste
                 target=footwork::local(next,toward,-footwork::controlDistance,0);
             }
         }
-        if(!attacking && pass && !pass->settled && !pass->attempted[player.rosterIndex()] && player.slot!=0 &&
+        if(!attacking && pass && !pass->settled && !pass->attempted[player.rosterIndex()] && player.role!=Role::goalkeeper &&
            clock.ticks>=world.get<ecs::ChallengeRecovery>(e).readyAt) {
             // Step into the passing lane before the ball arrives. The actual
             // interception still requires the moving ball to reach a boot.
-            const Point end=pass->crossTarget.value_or(threat);
+            const Point end=pass->target;
             const Point along=footwork::towards(at,end,{attackDir,0});
             const float length=footwork::distance(at,end);
             const float lead=(location.x-at.x)*along.x+(location.y-at.y)*along.y;
             if(lead>0 && lead<length && lead<24.f) {
                 const Point meet=footwork::local(at,along,lead,0);
-                const float arrival=lead/passSpeed(world.get<PlayerProfile>(pass->from),pass->crossTarget.has_value());
+                const float arrival=lead/pass->speed;
                 const float speed=(1.7f+1.25f*profile.unit(Attribute::pace))*world.get<ecs::Fitness>(e).movementFactor();
                 if(footwork::distance(location,meet)<footwork::controlDistance+speed*arrival)
                     target=footwork::local(meet,along,footwork::controlDistance,0);
             }
         }
-        if (held && e == attacker && player.slot != 0) {
+        if (held && e == attacker && player.role != Role::goalkeeper) {
             target.x = std::clamp(location.x+dir*6.f,3.f,pitchLength-3.f);
-            const bool downWing=widePlayer(player.slot) && std::abs(location.y-34.f)>14.f &&
+            const bool downWing=widePlayer(player.role) && std::abs(location.y-34.f)>14.f &&
                                 (plan.support==Support::wide || wingAttack(at,defendedGoal.x));
             target.y = downWing?std::clamp(location.y,5.f,63.f):std::clamp(location.y+(34.f-location.y)*.25f,3.f,65.f);
             if(chaser!=entt::null) {
@@ -224,7 +225,7 @@ namespace {
 std::optional<float> clearFinishAim(const entt::registry& world,entt::entity owner,Point at,
                                     const Lineup& roster,std::mt19937& random) {
     const auto& player=world.get<ecs::Player>(owner);
-    if(player.slot==0) return std::nullopt;
+    if(player.role==Role::goalkeeper) return std::nullopt;
     const auto& clock=world.ctx().get<ecs::MatchClock>();
     const float goalX=direction(player.side,clock.phase)>0?pitchLength:0.f;
     constexpr float middle=pitchWidth/2;
@@ -300,14 +301,14 @@ Decision choose(const entt::registry& world, entt::entity owner,Point at,
     const float goalDepth=std::abs(goalX-at.x);
     const float opening=std::atan2(7.32f*goalDepth,range*range-3.66f*3.66f);
     const float pressure=std::clamp(1.f-std::sqrt(distance2(at,defenders[nearest]))/6.f,0.f,1.f);
-    if(!mustPass && player.slot!=0 && wingAttack(at,goalX)) {
+    if(!mustPass && player.role!=Role::goalkeeper && wingAttack(at,goalX)) {
         entt::entity runner=entt::null;
         Point landing{};
         float best=-std::numeric_limits<float>::max();
         if(goalDepth<17.f) for(auto e:roster) {
             const auto& mate=world.get<ecs::Player>(e);
             const auto p=world.get<ecs::Position>(e).metres;
-            if(e==owner || mate.side!=player.side || mate.slot<5 || std::abs(p.x-goalX)>19.f ||
+            if(e==owner || mate.side!=player.side || !attackingRole(mate.role) || std::abs(p.x-goalX)>19.f ||
                std::abs(p.y-34.f)>12.f || offsideAtPass(dir,at,p,defenders)) continue;
             const float depth=std::clamp(std::abs(goalX-p.x)-2.f,5.5f,15.f);
             const Point meet{goalX-dir*depth,std::clamp(p.y,26.f,42.f)};
@@ -326,13 +327,13 @@ Decision choose(const entt::registry& world, entt::entity owner,Point at,
             landing.y+=(sample(random)-.5f)*error;
             return {Action::cross,runner,0,landing};
         }
-        if(widePlayer(player.slot) && goalDepth>9.f && pressure<.38f &&
+        if(widePlayer(player.role) && goalDepth>9.f && pressure<.38f &&
            (plan.onBall==OnBall::carry || sample(random)<.6f)) return {Action::carry};
     }
     const float preference=(plan.onBall==OnBall::shoot?1.35f:.85f)*(1.f+.18f*mentality);
     const float shootChance=std::clamp(opening,.04f,1.3f)*(.038f+.073f*shooting+.020f*skills.unit(Attribute::bravery))
         *(1.f-.50f*pressure)*preference;
-    if (!mustPass && player.slot != 0 && range < 30.f && sample(random)<shootChance) {
+    if (!mustPass && player.role != Role::goalkeeper && range < 30.f && sample(random)<shootChance) {
         const Point low{goalX,34.f-2.45f},high{goalX,34.f+2.45f};
         const float lowSpace=physics::segmentDistanceSquared(at,low,defenders[0]);
         const float highSpace=physics::segmentDistanceSquared(at,high,defenders[0]);
@@ -343,7 +344,7 @@ Decision choose(const entt::registry& world, entt::entity owner,Point at,
     }
     const float carryChance = .18f + .23f*skills.unit(Attribute::dribbling) - .10f*skills.unit(Attribute::teamwork)
         + (plan.onBall==OnBall::carry ? .26f : -.12f);
-    if (!mustPass && player.slot != 0 && distance2(at,defenders[nearest]) > 25.f && sample(random)<carryChance)
+    if (!mustPass && player.role != Role::goalkeeper && distance2(at,defenders[nearest]) > 25.f && sample(random)<carryChance)
         return {Action::carry};
     float best = -std::numeric_limits<float>::max();
     auto receiver = owner;
@@ -370,7 +371,7 @@ Decision choose(const entt::registry& world, entt::entity owner,Point at,
         const float utility = (.18f+.09f*mentality)*dir*(to.x-at.x) - .32f*std::abs(distance-16.f)
             + 4.f*skills.unit(passSkill) + 2.5f*reception
             + std::min(7.f,std::sqrt(space)) + .75f*std::min(5.f,std::sqrt(lane))
-            - (mate.slot==0 ? 8.f : 0.f) - offsideRisk - facingCost + 10.f*sample(random);
+            - (mate.role==Role::goalkeeper ? 8.f : 0.f) - offsideRisk - facingCost + 10.f*sample(random);
         if (utility>best) { best=utility; receiver=e; }
     }
     return {Action::pass,receiver};

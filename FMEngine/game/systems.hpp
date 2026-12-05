@@ -5,6 +5,7 @@
 
 namespace fm::systems {
 void returnToFormation(entt::registry& world,entt::entity ball=entt::null);
+Point passTarget(const entt::registry& world,entt::entity receiver,Point origin,float speed);
 Point kickDirection(const entt::registry& world,entt::entity ball,entt::entity player,const ecs::KickIntent& kick);
 void placeRestart(entt::registry& world,entt::entity ball,entt::entity player,Point spot,Point facing,std::uint32_t tick);
 struct BallResult {

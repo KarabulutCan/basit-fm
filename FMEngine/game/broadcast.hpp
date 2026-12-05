@@ -31,7 +31,7 @@ private:
     std::vector<Peer> peers_;
     std::optional<net::Connection> viewer_;
     std::optional<net::Connection> rosterChannel_;
-    bool expectsPhysicalRoster_=false;
+    RosterFormat expectedRoster_=RosterFormat::classic;
     std::chrono::steady_clock::time_point rosterDeadline_{};
     std::optional<PlayerRoster> remoteRoster_;
     std::optional<MatchState> remote_;

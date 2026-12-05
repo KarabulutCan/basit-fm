@@ -23,7 +23,7 @@ void formationAndPersistence() {
     const auto roster=generateRoster(17);
     check(roster==generateRoster(17) && roster!=generateRoster(18),"Seeded generation failed");
     for (int i=0;i<2*teamSize;++i) {
-        const auto& skill=roster[i];
+        const auto& skill=roster[i].ratings;
         switch(startingRole(i%teamSize)) {
         case Role::goalkeeper: check(skill[Attribute::goalkeeping]>skill[Attribute::finishing],"Goalkeeper profile"); break;
         case Role::fullback: check(skill[Attribute::crossing]>skill[Attribute::finishing],"Fullback profile"); break;
@@ -39,7 +39,7 @@ void formationAndPersistence() {
     std::bitset<2*teamSize> seen;
     match.world().view<const ecs::Player,const PlayerProfile>().each(
         [&](const ecs::Player& player,const PlayerProfile& profile) {
-            check(profile==roster[player.rosterIndex()],"Player profile changed");
+            check(profile==roster[player.rosterIndex()].ratings,"Player profile changed");
             seen.set(player.rosterIndex());
         });
     check(seen.all(),"Missing ECS profile");
@@ -48,23 +48,23 @@ void importAndSimulation() {
     auto roster=generateRoster(44);
     std::array<int,attributeCount> extremes{};
     extremes.fill(100);
-    roster[0]=PlayerProfile(extremes);
+    roster[0].ratings=PlayerProfile(extremes);
     extremes.fill(0);
-    roster[9]=PlayerProfile(extremes);
+    roster[9].ratings=PlayerProfile(extremes);
     std::ostringstream out;
     writeRoster(out,roster);
     const auto csv=out.str();
     std::istringstream input(csv);
     check(readRoster(input)==roster,"Roster round trip changed ratings");
     std::ostringstream oldFile;
-    writeRoster(oldFile,roster,false);
+    writeRoster(oldFile,roster,RosterFormat::classic);
     std::istringstream legacy(oldFile.str()),again(oldFile.str());
     const auto upgraded=readRoster(legacy);
     check(upgraded==readRoster(again),"Old roster upgrade is not repeatable");
     std::ostringstream preserved;
-    writeRoster(preserved,upgraded,false);
+    writeRoster(preserved,upgraded,RosterFormat::classic);
     check(preserved.str()==oldFile.str(),"Old ratings changed in migration");
-    check(upgraded[4].initialEnergy()>0 && upgraded[1]!=upgraded[4],"Missing physical defaults");
+    check(upgraded[4].ratings.initialEnergy()>0 && upgraded[1]!=upgraded[4],"Missing physical defaults");
     const auto first=csv.find('\n')+1;
     const auto second=csv.find('\n',first)+1;
     const auto rating=csv.find(",100",first)+1;
@@ -83,12 +83,44 @@ void importAndSimulation() {
     Match low(MatchMode::manual,1,roster);
     extremes.fill(0);
     extremes[static_cast<unsigned>(Attribute::passing)]=100;
-    roster[9]=PlayerProfile(extremes);
+    roster[9].ratings=PlayerProfile(extremes);
     Match high(MatchMode::manual,1,roster);
     check(low.passTo(6) && high.passTo(6),"Pass setup failed");
     for(int tick=0;tick<360 && std::holds_alternative<Possession>(low.state().control);++tick) {low.advance();high.advance();}
     check(std::holds_alternative<Pass>(low.state().control) && std::holds_alternative<Pass>(high.state().control),"Pass not kicked");
     check(high.state().ball.x<low.state().ball.x,"Passing skill had no effect on flight");
+}
+void identityAcrossLineups() {
+    auto roster=generateRoster(47);
+    std::ostringstream historic;
+    writeRoster(historic,roster,RosterFormat::physical);
+    std::istringstream legacy(historic.str());
+    const auto imported=readRoster(legacy);
+    for(int i=0;i<2*teamSize;++i)
+        check(imported[i].ratings==roster[i].ratings && imported[i].id!=0,"20-rating roster lost identity or ratings");
+
+    Match first(MatchMode::autonomous,37,roster);
+    auto old=first.observe(9);
+    std::swap(roster[0],roster[9]);
+    roster[4].role=Role::wideMidfielder;
+    std::ostringstream file;
+    writeRoster(file,roster);
+    std::istringstream saved(file.str());
+    auto restored=readRoster(saved);
+    Match next(MatchMode::autonomous,37,restored);
+    check(next.profiles()==roster && next.observe(0).id==old.id && next.observe(9).role==Role::goalkeeper &&
+          next.observe(4).role==Role::wideMidfielder,"Identity or role changed with the lineup");
+    check(next.state().players[9]==first.state().players[0] &&
+          std::get<Possession>(next.state().control).owner==0,"Formation placement depended on shirt order");
+    check(!next.applyPlan({9,old.tick,old.restart,{OnBall::pass,Support::hold,Defending::cover},old.id}),
+          "Previous occupant's plan applied to the new player");
+    const auto current=next.observe(0);
+    check(next.applyPlan({0,current.tick,current.restart,current.current,current.id}),"Current player's plan rejected");
+    next.advance(1200);
+    auto bad=roster;
+    bad[4].id=bad[0].id;
+    try { Match invalid(MatchMode::manual,1,bad); } catch(const std::invalid_argument&) { return; }
+    throw std::runtime_error("Duplicate player IDs accepted");
 }
 void physicalMovement() {
     std::array<int,attributeCount> values;
@@ -133,7 +165,7 @@ void playSavedRoster(const char* path) {
     const auto roster=readRoster(input);
     Match first(MatchMode::autonomous,37,roster), replay(MatchMode::autonomous,37,roster);
     for(int i=0;i<2*teamSize;++i)
-        check(first.state().energy->at(i)==roster[i].initialEnergy(),"Initial lineup energy mismatch");
+        check(first.state().energy->at(i)==roster[i].ratings.initialEnergy(),"Initial lineup energy mismatch");
     for (int half=0; half<2; ++half) {
         first.advance(halfTicks);
         replay.advance(halfTicks/2);
@@ -151,16 +183,16 @@ void playSavedRoster(const char* path) {
     check(first.state().score==replay.state().score && std::ranges::equal(first.events(),replay.events()),"Saved roster replay differs");
     for(int i=0;i<2*teamSize;++i) {
         const auto remaining=first.state().energy->at(i);
-        check(remaining>=0.f && remaining<roster[i].initialEnergy() && remaining==first.observe(i).energy,"Unpublished or invalid match fatigue");
+        check(remaining>=0.f && remaining<roster[i].ratings.initialEnergy() && remaining==first.observe(i).energy,"Unpublished or invalid match fatigue");
     }
-    std::cout<<"After 90 min: GK "<<roster[0].initialEnergy()<<" -> "<<first.state().energy->at(0)
-             <<", home #10 "<<roster[9].initialEnergy()<<" -> "<<first.state().energy->at(9)<<'\n';
+    std::cout<<"After 90 min: GK "<<roster[0].ratings.initialEnergy()<<" -> "<<first.state().energy->at(0)
+             <<", home #10 "<<roster[9].ratings.initialEnergy()<<" -> "<<first.state().energy->at(9)<<'\n';
 }
 }
 int main(int argc,char** argv) {
     try {
         if(argc==2) playSavedRoster(argv[1]);
-        else { formationAndPersistence(); importAndSimulation(); physicalMovement(); }
+        else { formationAndPersistence(); importAndSimulation(); identityAcrossLineups(); physicalMovement(); }
     }
     catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }
 }

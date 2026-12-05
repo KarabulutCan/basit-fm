@@ -8,7 +8,7 @@
 namespace fm::football {
 using Lineup = std::array<entt::entity, 2 * teamSize>;
 enum class Action { carry, pass, shoot, cross };
-inline constexpr float contactSpacing = footwork::scaled(2.5f);
+inline constexpr float contactSpacing = 1.25f;
 inline constexpr float tackleReach = 2.85f;
 struct Decision {
     Action action;

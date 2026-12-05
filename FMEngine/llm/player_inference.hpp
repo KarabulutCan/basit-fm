@@ -17,14 +17,19 @@ public:
     std::vector<PlanProposal> take();
 private:
     struct PlayerInbox {
-        std::mutex mutex;
-        std::condition_variable_any wake;
         std::optional<PlayerObservation> pending;
         std::optional<PlanProposal> completed;
+        std::uint64_t queuedAt=0;
+        bool active=false;
     };
-    void run(PlayerInbox& inbox,std::stop_token stop);
+    void run(std::stop_token stop);
+    int nextPlayer() const;
     Predict predict_;
+    std::mutex mutex_;
+    std::condition_variable_any wake_;
     std::array<PlayerInbox,2*teamSize> players_;
+    std::uint64_t sequence_=0, dispatched_=0;
+    std::uint32_t newestTick_=0, restart_=0;
     std::vector<std::jthread> workers_;
 };
 }

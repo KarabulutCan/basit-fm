@@ -12,7 +12,7 @@ namespace {
 using namespace fm;
 void check(bool condition,const char* why) { if(!condition) throw std::runtime_error(why); }
 constexpr int carrierSlot=9,defenderSlot=teamSize+2;
-constexpr Point facingDefender{45.f+footwork::scaled(4.55f),34.f};
+constexpr Point facingDefender{45.f+2.275f,34.f};
 struct Scene {
     entt::registry world;
     football::Lineup roster;
@@ -163,7 +163,7 @@ void footTouches() {
     }
     std::cout<<"Dribble: "<<touches<<" separate touches, gap "<<shortest<<" to "<<longest<<" m, max toe gap "<<maxToe<<" m\n";
     check(shortest>=footwork::bodyRadius+footwork::ballRadius-.002f && maxToe<=footwork::toeRadius+footwork::ballRadius &&
-          minSide<-footwork::scaled(.12f) && maxSide>footwork::scaled(.12f) && touches>=3 && rollingSteps>100,
+          minSide<-0.06f && maxSide>0.06f && touches>=3 && rollingSteps>100,
           "Ball left the boots or stopped rolling between touches");
     const auto before=ballAt;
     scene.at(carrierSlot)={20,12};
@@ -186,16 +186,32 @@ void probabilities() {
     int interceptions=0;
     for(unsigned i=1;i<=128;++i) {
         const auto tick=i*3*ticksPerSecond;
-        scene.start(tick,{45.f+footwork::scaled(4.25f),34});
+        scene.start(tick,{45.f+2.125f,34});
         scene.at(6)={75,34};
         scene.world.remove<ecs::HeldBy>(scene.ball);
-        scene.world.emplace<ecs::PassInFlight>(scene.ball,scene.roster[carrierSlot],scene.roster[6]);
+        scene.world.emplace<ecs::PassInFlight>(scene.ball,scene.roster[carrierSlot],scene.roster[6],scene.at(6),18.f);
         if(scene.step(tick+1)) {++interceptions; continue;}
         check(scene.world.get<ecs::PassInFlight>(scene.ball).attempted[defenderSlot],"Missed interception not remembered");
         const auto once=scene.random(defenderSlot);
         check(!scene.step(tick+ticksPerSecond) && scene.random(defenderSlot)==once,"Rolled twice for one defender on one pass");
     }
     check(interceptions>0 && interceptions<128,"Pass contact has a guaranteed outcome");
+}
+void passKeepsLaunchDirection() {
+    Scene scene(50,50);
+    scene.start(0,{65,10});
+    scene.at(6)={75,34};
+    const auto ballStart=scene.world.get<ecs::Position>(scene.ball).metres;
+    const auto target=systems::passTarget(scene.world,scene.roster[6],ballStart,18.f);
+    scene.world.remove<ecs::HeldBy>(scene.ball);
+    scene.world.emplace<ecs::PassInFlight>(scene.ball,scene.roster[carrierSlot],scene.roster[6],target,18.f);
+    systems::moveBall(scene.world,scene.ball,scene.roster,false,1);
+    const auto first=scene.world.get<ecs::Position>(scene.ball).metres;
+    scene.at(6).y+=5.f;
+    systems::moveBall(scene.world,scene.ball,scene.roster,false,2);
+    const auto second=scene.world.get<ecs::Position>(scene.ball).metres;
+    check(std::abs((second.x-first.x)-(first.x-ballStart.x))<.00001f &&
+          std::abs((second.y-first.y)-(first.y-ballStart.y))<.00001f,"Moving receiver steered a released pass");
 }
 void closeContact(const PlayerRoster& profiles) {
     constexpr unsigned sampleStep=3;
@@ -223,7 +239,7 @@ void closeContact(const PlayerRoster& profiles) {
                 const bool pairHasBall=held && (held->owner==i || held->owner==j+teamSize);
                 const auto distance=std::hypot(a.x-b.x,a.y-b.y);
                 auto& duel=nearby[i*teamSize+j];
-                duration=pairHasBall && distance<footwork::scaled(1.f) ? duration+sampleStep : 0;
+                duration=pairHasBall && distance<0.5f ? duration+sampleStep : 0;
                 duel=pairHasBall && distance<football::tackleReach ? duel+sampleStep : 0;
                 longest=std::max(longest,duration);
                 longestDuel=std::max(longestDuel,duel);
@@ -256,8 +272,8 @@ void stationaryBall() {
     const auto won=scene.step(1);
     check(won && won->player==defender,"Abandoned ball remained reserved for a distant carrier");
     scene.world.remove<ecs::HeldBy>(scene.ball);
-    auto& pass=scene.world.emplace<ecs::PassInFlight>(scene.ball,scene.roster[carrierSlot],scene.roster[6]);
-    pass.crossTarget=scene.world.get<ecs::Position>(scene.ball).metres;
+    auto& pass=scene.world.emplace<ecs::PassInFlight>(scene.ball,scene.roster[carrierSlot],scene.roster[6],scene.at(6),18.f);
+    pass.target=scene.world.get<ecs::Position>(scene.ball).metres;
     pass.attempted.set(defenderSlot);
     pass.settled=true;
     const auto collected=scene.step(2*ticksPerSecond);
@@ -268,7 +284,7 @@ void stationaryBall() {
     for(unsigned i=0;i<64 && !secondAttempt;++i) {
         const unsigned start=(i+1)*3*ticksPerSecond;
         scene.start(start,facingDefender);
-        scene.at(defenderSlot+1)={45.f+footwork::scaled(4.6f),34.f+2*footwork::footSide};
+        scene.at(defenderSlot+1)={45.f+2.3f,34.f+2*footwork::footSide};
         scene.world.get<ecs::ChallengeRecovery>(scene.roster[defenderSlot+1]).readyAt=start;
         const auto first=scene.random(defenderSlot);
         const auto second=scene.random(defenderSlot+1);
@@ -284,7 +300,7 @@ void stationaryBall() {
 int main(int argc,char** argv) {
     try {
         check(argc==2,"A roster file is required");
-        footTouches(); closeRangeDecisions(); wingDelivery();
+        passKeepsLaunchDirection(); footTouches(); closeRangeDecisions(); wingDelivery();
         stationaryBall(); probabilities();
         std::ifstream in(argv[1]);
         closeContact(readRoster(in));

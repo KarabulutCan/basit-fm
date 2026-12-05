@@ -46,8 +46,9 @@ int main(int argc,char** argv) {
         const auto face=match.state().facing->at(9);
         const auto shirt=worldPixel(body);
         if(shirt[2]<=shirt[0]) throw std::runtime_error("Ball obscures the carrier's shirt");
-        for(float side : {-fm::footwork::footSide,fm::footwork::footSide}) {
-            const auto lace=worldPixel(fm::footwork::local(body,face,fm::footwork::scaled(1.58f),side));
+        const float bootSide=fm::PitchRenderer::markerSize(.65f);
+        for(float side : {-bootSide,bootSide}) {
+            const auto lace=worldPixel(fm::footwork::local(body,face,fm::PitchRenderer::markerSize(1.58f),side));
             if(lace[0]<195 || lace[1]<195 || lace[2]<195)
                 throw std::runtime_error("Carrier's forward boot missing from GPU framebuffer");
         }

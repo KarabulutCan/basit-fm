@@ -1,6 +1,6 @@
 #include <match.hpp>
 #ifdef _WIN32
-#include <player_inference.hpp>
+#include "../app/player_decisions.hpp"
 #endif
 #include <algorithm>
 #include <atomic>
@@ -18,7 +18,7 @@ using namespace fm;
 void check(bool value,const char* why) { if(!value) throw std::runtime_error(why); }
 PlanProposal proposal(const Match& m,int slot,PlayerPlan plan) {
     const auto o=m.observe(slot);
-    return {slot,o.tick,o.restart,plan};
+    return {slot,o.tick,o.restart,plan,o.id};
 }
 void isolation() {
     Match a(MatchMode::autonomous,37), b(MatchMode::autonomous,37);
@@ -78,7 +78,7 @@ void independentRequests() {
             entered=true;
             while(!release && !stop.stop_requested()) std::this_thread::sleep_for(1ms);
         }
-        return PlanProposal{o.player,o.tick,o.restart,o.current};
+        return PlanProposal{o.player,o.tick,o.restart,o.current,o.id};
     });
     const auto waitFor=[&](auto condition) {
         const auto until=std::chrono::steady_clock::now()+4s;
@@ -103,6 +103,74 @@ void independentRequests() {
         for(const auto& plan:service.take()) if(plan.player==2 && match.applyPlan(plan)) return true;
         return false;
     }),"Delayed player lost his own reply");
+}
+void prioritisedRequests() {
+    using namespace std::chrono_literals;
+    Match match(MatchMode::autonomous,37);
+    std::mutex mutex;
+    std::condition_variable gate;
+    bool release=false;
+    int entered=0;
+    std::vector<std::pair<int,unsigned>> order;
+    llm::PlayerInference service([&](const PlayerObservation& o,std::stop_token stop) {
+        if(o.player<2) {
+            std::unique_lock lock(mutex);
+            ++entered;
+            gate.notify_all();
+            while(!stop.stop_requested() && (o.player==0 || !release)) gate.wait_for(lock,5ms);
+        } else {
+            std::lock_guard lock(mutex);
+            order.emplace_back(o.player,o.tick);
+            gate.notify_all();
+        }
+        return PlanProposal{o.player,o.tick,o.restart,o.current,o.id};
+    });
+    service.submit(match.observe(0));
+    service.submit(match.observe(1));
+    std::unique_lock lock(mutex);
+    check(gate.wait_for(lock,3s,[&]{return entered==2;}),"Both independent workers failed to start");
+    for(int slot:{2,3,4,20,21}) {
+        auto o=match.observe(slot);
+        o.bootDistance=slot==20?1.f:30.f;
+        o.ballHeld=true;
+        o.possessionPlayer=21;
+        service.submit(o);
+        if(slot==21) {o.tick=12;service.submit(o);}
+    }
+    release=true;
+    gate.notify_all();
+    check(gate.wait_for(lock,3s,[&]{return order.size()==5;}),"A blocked player stalled the lineup");
+    check(order[0].first==2 && order[1]==std::pair{21,12u} && order[2].first==20,
+          "Owner, near-ball or longest-waiting observation lost dispatch priority");
+}
+void livePlayback(const char* path) {
+    using namespace std::chrono;
+    std::ifstream input(path);
+    Match match(MatchMode::autonomous,35,readRoster(input));
+    for(int speed:{8,app::skipSpeed}) {
+        llm::PlayerInference inference;
+        app::PlayerDecisions decisions;
+        const auto initial=match.planHistory().size();
+        const auto start=steady_clock::now();
+        auto previous=start;
+        while(match.state().phase==Phase::firstHalf) {
+            const auto now=steady_clock::now();
+            decisions.advance(match,inference,duration_cast<nanoseconds>(now-previous)*speed);
+            previous=now;
+            if(speed==8 && now-start>=seconds(24)) break;
+            std::this_thread::sleep_for(milliseconds(16));
+        }
+        std::set<PlayerId> players;
+        unsigned maxAge=0;
+        for(const auto& record:match.planHistory().subspan(initial)) {
+            players.insert(record.proposal.id);
+            maxAge=std::max(maxAge,record.appliedTick-record.proposal.observedTick);
+        }
+        std::cout<<speed<<"x: "<<match.planHistory().size()-initial<<" accepted plans from "<<players.size()
+                 <<" players, maximum age "<<double(maxAge)/ticksPerSecond<<" match seconds"<<std::endl;
+        check(players.size()>=2 && maxAge<=planLifetime,"Live playback did not use fresh personal plans");
+    }
+    check(match.state().phase==Phase::halfTime,"Fast-forward missed the interval");
 }
 void live(const char* path) {
     std::ifstream in(path);
@@ -135,7 +203,8 @@ int main(int argc,char** argv) {
     try {
 #ifdef _WIN32
         if(argc==3 && std::string_view(argv[1])=="--live") { live(argv[2]); return 0; }
-        independentRequests();
+        if(argc==3 && std::string_view(argv[1])=="--live-playback") { livePlayback(argv[2]); return 0; }
+        independentRequests(); prioritisedRequests();
 #endif
         isolation(); onBallAndReplay();
     } catch(const std::exception& e) { std::cerr<<e.what()<<'\n'; return 1; }

@@ -13,6 +13,9 @@ enum class Side { home, away };
 struct Player {
     Side side;
     int slot; // Position in this team's starting eleven.
+    PlayerId id{};
+    Role role=startingRole(slot);
+    int anchor=slot; // Position in the starting formation, independent of the shirt.
     int rosterIndex() const { return (side == Side::home ? 0 : teamSize) + slot; }
 };
 
@@ -44,9 +47,10 @@ struct HeldBy {
 struct KickIntent { entt::entity receiver=entt::null; float goalY=0; std::optional<Point> crossTarget; };
 struct PassInFlight {
     entt::entity from, to;
+    Point target;  // Fixed at boot contact, in pitch metres.
+    float speed;
     std::bitset<2*teamSize> attempted{};
     std::bitset<2*teamSize> offsideAtKick{};
-    std::optional<Point> crossTarget;
     bool settled=false;
 };
 struct ShotInFlight { entt::entity from; Point target; entt::entity deflectedBy=entt::null; unsigned flightTicks{}; };

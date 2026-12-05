@@ -46,6 +46,7 @@ private:
     engine::Runtime runtime_;
     entt::registry& world_;
     std::array<entt::entity, 2 * teamSize> roster_{};
+    std::array<entt::entity, 2 * teamSize> formation_{};
     entt::entity ball_;
     MatchState published_;
     MatchMode mode_;

@@ -1,4 +1,5 @@
 #include "player_inference.hpp"
+#include <objbase.h>
 #include <winrt/Windows.Data.Json.h>
 #include <winrt/Windows.Foundation.h>
 #include <winrt/Windows.Foundation.Collections.h>
@@ -17,6 +18,12 @@ using namespace winrt;
 using namespace Windows::Data::Json;
 using namespace Windows::Web::Http;
 using Windows::Foundation::AsyncStatus;
+// WinRT caches agile HTTP activation factories across successive matches.
+struct ProcessMta {
+    CO_MTA_USAGE_COOKIE cookie{};
+    ProcessMta() { check_hresult(CoIncrementMTAUsage(&cookie)); }
+    ~ProcessMta() { clear_factory_cache(); CoDecrementMTAUsage(cookie); }
+};
 struct Apartment {
     Apartment() { init_apartment(apartment_type::multi_threaded); }
     ~Apartment() { uninit_apartment(); }
@@ -73,7 +80,7 @@ JsonObject makeRequest(const PlayerObservation& o) {
     }
     schema.SetNamedValue(L"properties",properties);
     JsonObject body=JsonObject::Parse(LR"({"model":"qwen3.5:0.8b","stream":false,"think":false,"options":{"temperature":0.45,"num_ctx":4096,"num_predict":64}})");
-    body.GetNamedObject(L"options").SetNamedValue(L"seed",JsonValue::CreateNumberValue(o.player+1));
+    body.GetNamedObject(L"options").SetNamedValue(L"seed",JsonValue::CreateNumberValue(o.id));
     body.SetNamedValue(L"format",schema);
     JsonObject message;
     message.SetNamedValue(L"role",JsonValue::CreateStringValue(L"user"));
@@ -113,57 +120,96 @@ PlanProposal infer(const HttpClient& client,const PlayerObservation& o,std::stop
     PlayerPlan p{choice<OnBall>(answer,L"onBall",onBallKeys),choice<Support>(answer,L"support",supportKeys),
                  choice<Defending>(answer,L"defending",defendingKeys)};
     if(!validPlan(o.role,p)) throw std::invalid_argument("Plan incompatible with role");
-    return {o.player,o.tick,o.restart,p};
+    return {o.player,o.tick,o.restart,p,o.id};
 }
 }
 PlayerInference::PlayerInference(Predict predict):predict_(std::move(predict)) {
-    for(std::size_t i=0;i<players_.size();++i)
-        workers_.emplace_back([this,i](std::stop_token stop){run(players_[i],stop);});
+    // Keep requests on our side of the HTTP boundary so a newly exposed ball can take priority.
+    for(int i=0;i<2;++i) workers_.emplace_back([this](std::stop_token stop){run(stop);});
 }
 PlayerInference::~PlayerInference() {
     for(auto& worker:workers_) worker.request_stop();
 }
 void PlayerInference::submit(PlayerObservation observation) {
-    auto& inbox=players_.at(observation.player);
     {
-        std::lock_guard lock(inbox.mutex);
+        std::lock_guard lock(mutex_);
+        auto& inbox=players_.at(observation.player);
+        if(observation.restart<restart_) return;
+        restart_=observation.restart;
+        newestTick_=std::max(newestTick_,observation.tick);
+        if(inbox.pending && inbox.pending->tick>observation.tick) return;
+        if(!inbox.pending || inbox.pending->restart!=restart_) inbox.queuedAt=++sequence_;
         inbox.pending=std::move(observation);
     }
-    inbox.wake.notify_one();
+    wake_.notify_one();
 }
 void PlayerInference::submit(const std::array<PlayerObservation,2*teamSize>& observations) {
     for(const auto& observation:observations) submit(observation);
 }
 std::vector<PlanProposal> PlayerInference::take() {
+    std::lock_guard lock(mutex_);
     std::vector<PlanProposal> result;
     for(auto& inbox:players_) {
-        std::lock_guard lock(inbox.mutex);
         if(inbox.completed) { result.push_back(*inbox.completed); inbox.completed.reset(); }
     }
     return result;
 }
-void PlayerInference::run(PlayerInbox& inbox,std::stop_token stop) {
+int PlayerInference::nextPlayer() const {
+    int selected=-1, bestPriority=-1;
+    // Every third dispatch serves the longest-waiting player, including players off the ball.
+    const bool oldestFirst=dispatched_%3==2;
+    for(int i=0;i<2*teamSize;++i) {
+        const auto& inbox=players_[i];
+        if(inbox.active || !inbox.pending) continue;
+        const auto& o=*inbox.pending;
+        if(o.restart!=restart_ || newestTick_-o.tick>planLifetime) continue;
+        int priority=0;
+        if(!oldestFirst) {
+            if(o.ballHeld && o.possessionPlayer==i) priority=2;
+            else if(o.bootDistance<7.f) priority=1;
+        }
+        if(priority>bestPriority || (priority==bestPriority && inbox.queuedAt<players_[selected].queuedAt)) {
+            selected=i;
+            bestPriority=priority;
+        }
+    }
+    return selected;
+}
+void PlayerInference::run(std::stop_token stop) {
     try {
-        Apartment apartment;
-        Filters::HttpBaseProtocolFilter filter;
-        filter.UseProxy(false);
-        filter.AllowAutoRedirect(false);
-        HttpClient client(filter);
+        std::optional<Apartment> apartment;
+        HttpClient client{nullptr};
+        if(!predict_) {
+            static const ProcessMta processMta;
+            apartment.emplace();
+            Filters::HttpBaseProtocolFilter filter;
+            filter.UseProxy(false);
+            filter.AllowAutoRedirect(false);
+            client=HttpClient(filter);
+        }
         while(!stop.stop_requested()) {
-            std::optional<PlayerObservation> next;
+            int slot=-1;
+            std::optional<PlayerObservation> observation;
             {
-                std::unique_lock lock(inbox.mutex);
-                if(!inbox.wake.wait(lock,stop,[&inbox]{return inbox.pending.has_value();})) break;
-                next=std::exchange(inbox.pending,std::nullopt);
+                std::unique_lock lock(mutex_);
+                if(!wake_.wait(lock,stop,[&]{slot=nextPlayer();return slot>=0;}) || stop.stop_requested()) break;
+                auto& inbox=players_[slot];
+                observation=std::exchange(inbox.pending,std::nullopt);
+                inbox.active=true;
+                ++dispatched_;
             }
+            std::optional<PlanProposal> result;
             try {
-                auto result=predict_?predict_(*next,stop):infer(client,*next,stop);
-                std::lock_guard lock(inbox.mutex);
-                inbox.completed=result;
-            } catch(...) {
-                std::unique_lock lock(inbox.mutex);
-                inbox.wake.wait_for(lock,stop,3s,[]{return false;});
+                result=predict_?predict_(*observation,stop):infer(client,*observation,stop);
+            } catch(...) { /* The individual profile stays active until a valid reply arrives. */ }
+            {
+                std::unique_lock lock(mutex_);
+                auto& inbox=players_[slot];
+                inbox.active=false;
+                if(result) inbox.completed=*result;
+                else wake_.wait_for(lock,stop,3s,[]{return false;});
             }
+            wake_.notify_all();
         }
     } catch(...) { /* Windows HTTP initialization failed. Individual profile plans remain active. */ }
 }

@@ -38,8 +38,17 @@ private:
     std::array<std::uint8_t, attributeCount> scores_{};
 };
 
-using PlayerRoster = std::array<PlayerProfile, 2 * teamSize>;
+using PlayerId = std::uint32_t;
+struct RosterPlayer {
+    PlayerId id{};
+    Role role{};
+    PlayerProfile ratings;
+    bool operator==(const RosterPlayer&) const = default;
+};
+using PlayerRoster = std::array<RosterPlayer, 2 * teamSize>;
+void validateRoster(const PlayerRoster& roster);
+enum class RosterFormat { classic, physical, identified };
 PlayerRoster generateRoster(std::uint32_t seed);
-void writeRoster(std::ostream& out, const PlayerRoster& roster, bool includePhysical=true);
+void writeRoster(std::ostream& out, const PlayerRoster& roster, RosterFormat format=RosterFormat::identified);
 PlayerRoster readRoster(std::istream& in);
 }

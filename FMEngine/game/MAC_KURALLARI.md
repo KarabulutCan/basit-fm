@@ -19,6 +19,6 @@ Topla oynama yüzdesi canlı oyun adımlarından hesaplanır. Top havadayken sü
 
 ## Simülasyon kapsamı
 
-Kanat hücumunda forvetler savunma çizgisini gözeterek ön ve arka direğe koşar. Ortayı açan oyuncu, rakiplerin konumuna ve takım arkadaşının koşusuna göre ceza sahasında bir nokta seçer. Yerden ortanın hedefi vuruş anında sabitlenir. Savunmacı topa ayağıyla müdahale edebilir. Topu alan oyuncu, kaleyi görebildiğinde ve vuruş açısı açık olduğunda ilk dokunuşta şut hazırlığına girer.
+Kanat hücumunda forvetler savunma çizgisini gözeterek ön ve arka direğe koşar. Ortayı açan oyuncu, rakiplerin konumuna ve takım arkadaşının koşusuna göre ceza sahasında bir nokta seçer. Normal pasta alıcının koşusu hesaba katılır. Pasın ve yerden ortanın hedefi ile hızı vuruş anında sabitlenir. Alıcı sonradan yön değiştirirse top kendi çizgisinde ilerler. Savunmacı topa ayağıyla müdahale edebilir. Topu alan oyuncu, kaleyi görebildiğinde ve vuruş açısı açık olduğunda ilk dokunuşta şut hazırlığına girer.
 
 Ofsayt modelinin kapsamı hedef oyuncunun topa dokunmasıdır. Rakibin görüşünü kapatma, faul ve kartlar, taç, oyuncu değişikliği ve ilave süre bu sürümde modellenmemiştir. Başlangıç dizilişi iki takım için de 4-4-2'dir.

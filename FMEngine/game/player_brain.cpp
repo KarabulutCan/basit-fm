@@ -22,8 +22,8 @@ bool validPlan(Role role,PlayerPlan p) {
     return role!=Role::goalkeeper || (p.onBall==OnBall::pass && (p.support==Support::hold || p.support==Support::offer)
                                      && p.defending!=Defending::mark);
 }
-PlayerBrain::PlayerBrain(std::uint32_t seed,int player,PlayerPlan initial) : baseline(initial) {
-    std::seed_seq sequence{seed,static_cast<std::uint32_t>(player)};
+PlayerBrain::PlayerBrain(std::uint32_t seed,PlayerId id,PlayerPlan initial) : baseline(initial) {
+    std::seed_seq sequence{seed,id};
     random.seed(sequence);
 }
 void PlayerBrain::remember(MatchEvent event) {

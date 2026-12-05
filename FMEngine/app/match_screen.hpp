@@ -1,5 +1,5 @@
 #pragma once
-#include <match_state.hpp>
+#include <player_profile.hpp>
 #include <camera.hpp>
 #include <windows.h>
 #include <filesystem>
@@ -18,7 +18,7 @@ public:
     ~MatchScreen();
     MatchScreen(const MatchScreen&)=delete;
     MatchScreen& operator=(const MatchScreen&)=delete;
-    ScreenFrame compose(const MatchState& state,bool paused,int speed,bool silent,bool viewer,bool connected,bool hasFrame=true);
+    ScreenFrame compose(const MatchState& state,bool paused,int speed,bool silent,bool viewer,bool connected,bool hasFrame=true,const PlayerRoster* roster=nullptr);
     void present();
     static void message(HWND window,UINT message,WPARAM key,LPARAM info);
 private:

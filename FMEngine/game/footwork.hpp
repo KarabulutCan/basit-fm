@@ -4,10 +4,9 @@
 #include <cmath>
 
 namespace fm::footwork {
-// Player and ball geometry share a scale. Pitch coordinates and speeds are in metres.
-constexpr float scaled(float modelLength) { return modelLength*.5f; }
-inline constexpr float bodyRadius=scaled(1.54f),ballRadius=scaled(.59f),toeForward=scaled(1.73f),footSide=scaled(.65f);
-inline constexpr float controlDistance=scaled(2.26f),footReach=scaled(1.28f),toeRadius=scaled(.39f);
+// Physical contact geometry in pitch metres.
+inline constexpr float bodyRadius=.77f, ballRadius=.295f, toeForward=.865f, footSide=.325f;
+inline constexpr float controlDistance=1.13f, footReach=.64f, toeRadius=.195f;
 inline constexpr float apron=3.f,rollingDrag=5.8f;
 inline Point local(Point p,Point facing,float forward,float side) {
     return {p.x+forward*facing.x-side*facing.y,p.y+forward*facing.y+side*facing.x};

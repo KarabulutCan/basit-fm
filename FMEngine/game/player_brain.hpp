@@ -23,6 +23,7 @@ struct PlanProposal {
     int player;
     std::uint32_t observedTick, restart;
     PlayerPlan plan;
+    PlayerId id;
     bool operator==(const PlanProposal&) const = default;
 };
 struct AppliedPlan {
@@ -32,7 +33,7 @@ struct AppliedPlan {
 };
 inline constexpr auto planLifetime = 90 * ticksPerSecond;
 struct PlayerBrain {
-    PlayerBrain(std::uint32_t seed,int player,PlayerPlan initial);
+    PlayerBrain(std::uint32_t seed,PlayerId id,PlayerPlan initial);
     PlayerPlan baseline;
     std::optional<PlanProposal> latest;
     std::mt19937 random;
@@ -62,5 +63,6 @@ struct PlayerObservation {
     float bootDistance{};
     bool ballHeld{},ballExposed{};
     unsigned stationaryTicks{};
+    PlayerId id;
 };
 }

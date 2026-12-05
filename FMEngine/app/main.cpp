@@ -1,7 +1,7 @@
 #include <match.hpp>
 #include "player_card.hpp"
 #include "match_screen.hpp"
-#include <player_inference.hpp>
+#include "player_decisions.hpp"
 #include <pitch_renderer.hpp>
 #include <match_audio.hpp>
 #include <broadcast.hpp>
@@ -108,10 +108,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
         const auto profiles=match.profiles();
         std::optional<fm::llm::PlayerInference> inference;
         if(!network.watching()) inference.emplace();
-        std::array<std::uint32_t,2*fm::teamSize> nextObservation{};
-        std::array<bool,2*fm::teamSize> previouslyNear{};
-        int previousOwner=-1;
-        std::uint32_t observedRestart=0;
+        fm::app::PlayerDecisions decisions;
         fm::MatchAudio audio;
         fm::engine::Input input;
         fm::engine::Controller controller;
@@ -130,7 +127,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
         std::size_t heard=0;
         std::optional<fm::MatchEvent> lastBroadcastEvent;
         std::wstring lastTitle;
-        bool paused=false, diagnostics=false;
+        bool paused=false, diagnostics=false, skipping=false;
         int speed=1;
         for(;;) {
             input.beginFrame();
@@ -159,51 +156,31 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
                 case Command::quit: return 0;
                 case Command::mute: audio.setMuted(!audio.muted()); break;
                 case Command::diagnostics: diagnostics=!diagnostics; break;
-                case Command::speed: speed=speed==1?8:1; break;
+                case Command::speed: skipping=false; speed=speed==1?8:1; break;
                 case Command::pause:
+                    skipping=false;
                     if(match.state().phase==fm::Phase::halfTime) { match.startSecondHalf(); paused=false; }
                     else if(match.state().phase!=fm::Phase::fullTime) { paused=!paused; match.setPaused(paused); }
                     elapsed={}; break;
                 case Command::skip:
                     if(!paused && (match.state().phase==fm::Phase::firstHalf || match.state().phase==fm::Phase::secondHalf)) {
-                        match.advance(fm::halfTicks);
-                        heard=match.events().size()-1; // Play only the boundary whistle after fast-forward.
-                        elapsed={};
+                        skipping=true;
                     }
                     break;
                 }
             }
             const bool hidden=IsIconic(window)!=FALSE;
-            if(hidden && !network.hosting() && !network.watching()) {
+            if(hidden && !skipping && !network.hosting() && !network.watching()) {
                 WaitMessage(); last=Clock::now(); continue;
             }
             if(!network.watching()) {
-                match.update(elapsed*speed);
-                const auto& clock=match.world().ctx().get<fm::ecs::MatchClock>();
-                if(clock.running() && !paused) {
-                    for(const auto& proposal:inference->take()) match.applyPlan(proposal);
-                    if(clock.restart!=observedRestart) {
-                        for(unsigned i=0;i<nextObservation.size();++i)
-                            nextObservation[i]=clock.ticks+((i*7)%(2*fm::teamSize))*8;
-                        previouslyNear.fill(false);
-                        previousOwner=-1;
-                        observedRestart=clock.restart;
-                    }
-                    const auto& state=match.state();
-                    const auto* held=std::get_if<fm::Possession>(&state.control);
-                    const int owner=held?held->owner:-1;
-                    for(int i=0;i<2*fm::teamSize;++i) {
-                        const float dx=state.ball.x-state.players[i].x,dy=state.ball.y-state.players[i].y;
-                        const bool nearBall=dx*dx+dy*dy<49.f;
-                        if(clock.ticks>=nextObservation[i] || (nearBall && !previouslyNear[i]) || (owner==i && owner!=previousOwner)) {
-                            inference->submit(match.observe(i));
-                            nextObservation[i]=clock.ticks+(nearBall?5:12)*fm::ticksPerSecond+(i*17)%fm::ticksPerSecond;
-                        }
-                        previouslyNear[i]=nearBall;
-                    }
-                    previousOwner=owner;
-                }
+                if(!paused) decisions.advance(match,*inference,elapsed*(skipping?fm::app::skipSpeed:speed));
                 const auto journal=match.events();
+                if(skipping) {
+                    const auto phase=match.state().phase;
+                    skipping=phase==fm::Phase::firstHalf || phase==fm::Phase::secondHalf;
+                    heard=skipping?journal.size():journal.size()-1;
+                }
                 while(heard<journal.size()) audio.onEvent(journal[heard++].kind);
             }
             network.update(match.state(),&profiles);
@@ -218,7 +195,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
                 }
                 lastBroadcastEvent=recent.front();
             }
-            auto title=caption(state,displayPaused,speed,audio.muted()||!audio.available(),network.watching());
+            auto title=caption(state,displayPaused,skipping?fm::app::skipSpeed:speed,audio.muted()||!audio.available(),network.watching());
             if(network.watching()) title+=network.connected()?L"  |  İzleyici":L"  |  Bağlantı kesildi";
             if(network.hosting()) title+=L"  |  İzleyici sayısı "+std::to_wstring(network.viewers());
             if(diagnostics) {
@@ -234,8 +211,9 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
             if(title!=lastTitle) { SetWindowTextW(window,title.c_str()); lastTitle=title; }
             if(!hidden) {
                 RECT area{}; GetClientRect(window,&area);
-                const auto ui=screen.compose(state,displayPaused,speed,audio.muted()||!audio.available(),network.watching(),network.connected(),
-                                             !network.watching() || network.remote().has_value());
+                const auto* roster=network.watching() ? (network.remoteRoster() ? &*network.remoteRoster() : nullptr) : &profiles;
+                const auto ui=screen.compose(state,displayPaused,skipping?fm::app::skipSpeed:speed,audio.muted()||!audio.available(),network.watching(),network.connected(),
+                                             !network.watching() || network.remote().has_value(),roster);
                 using fm::app::ScreenCommand;
                 switch(ui.command) {
                 case ScreenCommand::pause: commands.push(Command::pause); break;
@@ -248,7 +226,6 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
                 case ScreenCommand::none: break;
                 }
                 if(ui.player>=0) {
-                    const auto* roster=network.watching() ? (network.remoteRoster() ? &*network.remoteRoster() : nullptr) : &profiles;
                     const int slot=ui.player;
                     if(roster) {
                         std::optional<fm::PlayerObservation> observation;
@@ -256,7 +233,7 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int show) {
                         playerCard.show(window,slot,(*roster)[slot],observation,state);
                     }
                 }
-                renderer.draw(state,ui.pitch,area.bottom);
+                renderer.draw(state,ui.pitch,area.bottom,roster);
                 playerCard.refreshEnergy(state);
                 screen.present();
                 surface.present();

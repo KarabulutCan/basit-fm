@@ -82,8 +82,8 @@ void checkPlayerCard(HWND owner,const fm::Match& match) {
     }
     check(labels.find(L"30,5 / 100")!=labels.npos && labels.find(L"Başlangıç")!=labels.npos &&
           labels.find(L"Hız\r\nHızlanma\r\nDayanıklılık\r\nÇeviklik\r\nGüç")!=labels.npos,"Card omitted live energy or physical ratings");
-    const auto& profile=match.profiles()[9];
-    checkCardLayout(window,profile,fm::attributeCount);
+    const auto profile=match.profiles()[9];
+    checkCardLayout(window,profile.ratings,fm::attributeCount);
     auto model=match.observe(9);
     model.modelActive=true;
     card.show(owner,9,profile,model,snapshot);
@@ -104,11 +104,11 @@ void checkPlayerCard(HWND owner,const fm::Match& match) {
         GetWindowRect(window,&frame);
         check(frame.left>=monitor.rcWork.left && frame.top>=monitor.rcWork.top &&
               frame.right<=monitor.rcWork.right && frame.bottom<=monitor.rcWork.bottom,"Player card spills off the monitor");
-        checkCardLayout(window,profile,fm::attributeCount);
+        checkCardLayout(window,profile.ratings,fm::attributeCount);
     }
     snapshot.energy.reset();
     card.show(owner,0,match.profiles()[0],std::nullopt,snapshot);
-    checkCardLayout(window,match.profiles()[0],fm::physicalStart);
+    checkCardLayout(window,match.profiles()[0].ratings,fm::physicalStart);
 }
 }
 int main(int argc,char** argv) {

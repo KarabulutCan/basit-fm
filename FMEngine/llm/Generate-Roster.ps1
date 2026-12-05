@@ -10,7 +10,7 @@ if (!(Test-Path -LiteralPath $tool)) { throw 'Önce FMEngine/derle.ps1 ile kadro
 $template = @(& $tool template $Seed)
 if ($LASTEXITCODE) { throw 'Mevki şablonu üretilemedi.' }
 $players = @($template | ConvertFrom-Csv)
-$keys = @($players[0].PSObject.Properties.Name | Select-Object -Skip 2)
+$keys = @($players[0].PSObject.Properties.Name | Select-Object -Skip 3)
 $lines = [System.Collections.Generic.List[string]]::new()
 $lines.Add($template[0])
 
@@ -39,7 +39,7 @@ foreach ($player in $players) {
             throw "Geçersiz model önerisi, oyuncu $($player.slot), özellik $key."
         }
     }
-    $lines.Add((@($player.slot, $player.role) + @($keys | ForEach-Object { $scores[$_] })) -join ',')
+    $lines.Add((@($player.slot, $player.role, $player.playerId) + @($keys | ForEach-Object { $scores[$_] })) -join ',')
     Write-Progress -Activity 'Qwen kadroyu hazırlıyor' -Status "$($player.slot + ' / 21')" -PercentComplete (100*$lines.Count/23)
 }
 

@@ -14,11 +14,12 @@ public:
         if (IsWindow(window_)) DestroyWindow(window_);
         if (font_) DeleteObject(font_);
     }
-    void show(HWND owner, int slot, const PlayerProfile& profile,const std::optional<PlayerObservation>& observation,const MatchState& state) {
+    void show(HWND owner, int slot, const RosterPlayer& entry,const std::optional<PlayerObservation>& observation,const MatchState& state) {
+        const auto& profile=entry.ratings;
         if (!IsWindow(window_)) create(owner);
         slot_=slot; initial_=static_cast<int>(std::lround(profile.initialEnergy()*10)); shownEnergy_=-2;
         const std::wstring title = std::wstring(slot < teamSize ? L"Ev" : L"Konuk") + L" · " +
-            std::to_wstring(slot % teamSize + 1) + L" · " + std::wstring(roleLabel(startingRole(slot % teamSize)));
+            std::to_wstring(slot % teamSize + 1) + L" · " + std::wstring(roleLabel(entry.role));
         SetWindowTextW(window_, title.c_str());
         columns_={};
         auto& [leftNames,leftScores,rightNames,rightScores]=columns_;
