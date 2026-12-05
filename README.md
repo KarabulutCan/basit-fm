@@ -2,7 +2,7 @@
 
 Basit FM, Başkent FK ile Kartal SK arasındaki bir maçı teknik direktör koltuğundan izleyebileceğiniz, Windows için bir **2D futbol menajerliği prototipi**. Takımınızın oyun anlayışını değiştirin, bir oyuncuya tıklayıp özelliklerini inceleyin ve kararlarının sahaya nasıl yansıdığını takip edin.
 
-**[Windows x64 için güncel oyunu indir](https://raw.githubusercontent.com/KarabulutCan/basit-fm/main/Build/Basit-FM-Windows-x64.zip)**
+**[Windows x64 için güncel oyunu indir (.zip)](https://github.com/KarabulutCan/basit-fm/releases/latest/download/Basit-FM-Windows-x64.zip)** · [GitHub sürüm sayfası](https://github.com/KarabulutCan/basit-fm/releases/latest)
 
 ZIP’i bir klasöre çıkarıp içindeki **Basit FM.exe** dosyasını çalıştırın. Kadro ve yazı tipleri yanındaki `assets` klasöründedir. Oynamak için Windows x64 ve OpenGL 4.6 destekleyen bir grafik sürücüsü gerekir. Paket, yerel oyuncu kararlarıyla doğrudan oynanabilir.
 
